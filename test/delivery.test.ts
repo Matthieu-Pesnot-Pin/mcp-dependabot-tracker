@@ -61,7 +61,7 @@ async function fixedRepo(delivery: Partial<Delivery>): Promise<{ repoId: string;
   const name = `app-${counter}`;
   github.addRepo("octo", name, "main", []);
   const repoId = `octo/${name}`;
-  const head = `fix/deps-audit-2026-11-22-10000${counter}`;
+  const head = `fix/deps-audit-2026-11-22-1${String(counter).padStart(5, "0")}`;
   const createdAt = new Date().toISOString();
   const pull: FakePull = { repo: repoId, title: "fix(deps)", head, base: "main", body: "", number: github.pulls.length + 1, state: "open", merged: false, headSha: fakeCommit(repoId, head), mergeCommit: null, createdAt };
   github.pulls.push(pull);
@@ -89,7 +89,7 @@ async function fixedRepo(delivery: Partial<Delivery>): Promise<{ repoId: string;
     branch: head,
     pullRequest: { number: pull.number, url: `https://github.com/${repoId}/pull/${pull.number}` },
     repair: null,
-    delivery: { merge: "failed", deploy: "skipped", checks: null, mergeCommit: null, deploymentId: null, error: "earlier failure", ...delivery },
+    delivery: { merge: "failed", deploy: "skipped", checks: null, mergeCommit: null, deploymentId: null, deploySkipped: null, error: "earlier failure", ...delivery },
     error: null,
     log: [],
   });
@@ -125,7 +125,7 @@ test("the merge waits for the checks to pass, then the repository deploys and th
 
   const done = await settled(operation.id);
   assert.equal(done.status, "done", done.delivery?.error ?? "");
-  assert.deepEqual(done.delivery, { merge: "done", deploy: "done", checks: 3, mergeCommit: `merge-${pull.number}-merge`, deploymentId: `dep-fake-${deliveries.started.length}`, error: null });
+  assert.deepEqual(done.delivery, { merge: "done", deploy: "done", checks: 3, mergeCommit: `merge-${pull.number}-merge`, deploymentId: `dep-fake-${deliveries.started.length}`, deploySkipped: null, error: null });
   assert.ok(pull.merged, "the pull request is merged with a merge commit");
   assert.equal(deliveries.started.at(-1), repoId);
   assert.deepEqual(ctx.store.getRepo(repoId).pullRequests, []);
@@ -197,17 +197,51 @@ test("cancelling the operation while it waits for the checks leaves the merge to
   assert.equal(pull.merged, false);
 });
 
-test("resuming is refused when there is nothing to resume or when the repository cannot deploy", async () => {
+test("without a deployment server or script, the merge still happens and only the deployment is skipped", async () => {
+  for (const reason of ["no_server", "no_script"] as const) {
+    const { repoId, operation, pull } = await fixedRepo({});
+    github.checkRuns.set(pull.headSha, [{ name: "test", status: "completed", conclusion: "success" }]);
+    const before = deliveries.started.length;
+    deliveries.obstacle = reason;
+    try {
+      retryDelivery(ctx, operation.id);
+      const done = await settled(operation.id);
+      assert.equal(done.status, "done", done.delivery?.error ?? "");
+      assert.deepEqual([done.delivery?.merge, done.delivery?.deploy, done.delivery?.deploySkipped, done.delivery?.error], ["done", "skipped", reason, null]);
+      assert.ok(pull.merged);
+      assert.equal(deliveries.started.length, before, "nothing deploys");
+      assert.notEqual(ctx.store.getRepo(repoId).deployPendingAt, null, "the repository is marked « to deploy »");
+      assert.ok(done.log.some((entry) => /Deployment skipped/.test(entry.text)));
+      assert.throws(() => retryDelivery(ctx, operation.id), /its deployment was skipped/);
+      await mergeAudit(repoId);
+    } finally {
+      deliveries.obstacle = null;
+    }
+  }
+});
+
+test("a server that cannot deploy (untested connection) fails the deployment and marks the repository « to deploy »", async () => {
+  const { repoId, operation, pull } = await fixedRepo({});
+  github.checkRuns.set(pull.headSha, [{ name: "test", status: "completed", conclusion: "success" }]);
+  deliveries.obstacle = "untested";
+  try {
+    retryDelivery(ctx, operation.id);
+    const failed = await settled(operation.id);
+    assert.equal(failed.status, "failed");
+    assert.deepEqual([failed.delivery?.merge, failed.delivery?.deploy, failed.delivery?.deploySkipped], ["done", "failed", null]);
+    assert.match(failed.delivery!.error!, /untested/);
+    assert.notEqual(ctx.store.getRepo(repoId).deployPendingAt, null);
+    await mergeAudit(repoId);
+  } finally {
+    deliveries.obstacle = null;
+  }
+});
+
+test("resuming is refused when there is nothing to resume", async () => {
   const { operation } = await fixedRepo({ merge: "done", deploy: "done", error: null });
   assert.throws(() => retryDelivery(ctx, operation.id), /already merged and deployed/);
 
   const other = await fixedRepo({});
-  deliveries.blocker = "no deployment script";
-  try {
-    assert.throws(() => retryDelivery(ctx, other.operation.id), /no deployment script/);
-  } finally {
-    deliveries.blocker = null;
-  }
   ctx.store.updateOperation(other.operation.id, (current) => ({ ...current, delivery: null }));
   assert.throws(() => retryDelivery(ctx, other.operation.id), /no automatic merge and deployment to resume/);
 });

@@ -397,7 +397,7 @@ test("with the automatic workflow, a fix merges its pull request once its checks
   ctx.store.updateRepo(repoId, (repo) => ({ ...repo, autoDeploy: true }));
   ctx.deliveryTiming = { pollMs: 50, graceMs: 60_000, timeoutMs: 120_000 };
   const started = startFix(ctx, repoId, "user", NPM_ONLY);
-  assert.deepEqual(started.delivery, { merge: "pending", deploy: "pending", checks: null, mergeCommit: null, deploymentId: null, error: null });
+  assert.deepEqual(started.delivery, { merge: "pending", deploy: "pending", checks: null, mergeCommit: null, deploymentId: null, deploySkipped: null, error: null });
   const running = await waitFor("the merge step", () => ctx.store.getOperation(started.id), (operation) => operation.delivery?.merge === "running");
   const pull = github.pulls.find((candidate) => candidate.repo === repoId)!;
   assert.equal(running.pullRequest?.number, pull.number);
@@ -409,7 +409,7 @@ test("with the automatic workflow, a fix merges its pull request once its checks
   const done = await settled(started);
   ctx.deliveryTiming = { pollMs: 50, graceMs: 200, timeoutMs: 5_000 };
   assert.equal(done.status, "done", done.error ?? done.delivery?.error ?? "");
-  assert.deepEqual(done.delivery, { merge: "done", deploy: "done", checks: 1, mergeCommit: `merge-${pull.number}-merge`, deploymentId: `dep-fake-${deliveries.started.length}`, error: null });
+  assert.deepEqual(done.delivery, { merge: "done", deploy: "done", checks: 1, mergeCommit: `merge-${pull.number}-merge`, deploymentId: `dep-fake-${deliveries.started.length}`, deploySkipped: null, error: null });
   assert.equal(deliveries.started.at(-1), repoId);
   assert.deepEqual(ctx.store.getRepo(repoId).pullRequests, [], "the merged pull request leaves « PR en attente »");
   const audit = await waitFor("the audit after the merge", () => ctx.store.listOperations(repoId).find((operation) => operation.kind === "audit"), (operation) => operation !== undefined && operation.status !== "running");

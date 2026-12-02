@@ -127,9 +127,10 @@ test("a repository deploys only once it has a server and a script", async () => 
   const empty = await call("GET", "repos/octo/app/deploy");
   assert.deepEqual([empty.json.server, empty.json.script, empty.json.deployments, empty.json.blocker], [null, "", [], "no_server"]);
   assert.equal((await call("POST", "repos/octo/app/deployments")).status, 409);
-  const autoRefused = await call("PUT", "repos/octo/app/auto-deploy");
-  assert.equal(autoRefused.status, 409, "the automatic workflow cannot be enabled on a repository that cannot deploy");
-  assert.match(autoRefused.json.error, /no deployment server/);
+  const autoEnabled = await call("PUT", "repos/octo/app/auto-deploy");
+  assert.equal(autoEnabled.status, 200, "the automatic workflow is enabled without a server: its deployment is then skipped");
+  assert.equal(autoEnabled.json.repo.autoDeploy, true);
+  assert.equal((await call("DELETE", "repos/octo/app/auto-deploy")).json.repo.autoDeploy, false);
 
   const unknown = await call("PUT", "repos/octo/app/deploy/server", { serverId: "nope" });
   assert.equal(unknown.status, 404);

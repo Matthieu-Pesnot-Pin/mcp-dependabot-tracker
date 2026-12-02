@@ -2,11 +2,11 @@ import { handledAlerts, pendingAlerts } from '@shared/alerts'
 import type { RepoView } from '@shared/schemas/api.schema'
 import type { DeployBlocker, RepoDeployResponse } from '@shared/schemas/deploy.schema'
 import type { AuditScope } from '@shared/schemas/model.schema'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { BranchSelector } from '../components/BranchSelector'
 import { CategorySelector } from '../components/CategorySelector'
 import { DeployTab } from '../components/deploy/DeployTab'
-import { Icon } from '../components/Icon'
+import { Icon, type IconName } from '../components/Icon'
 import { OperationHistory } from '../components/OperationHistory'
 import { ScopeButton } from '../components/ScopeButton'
 import { SeverityPill } from '../components/Pill'
@@ -236,26 +236,56 @@ function DeployButton({ view, onChanged }: { view: RepoView; onChanged: () => vo
   )
 }
 
-/** Ce qui empêche d'activer le workflow automatique, en clair. */
-const DEPLOY_BLOCKER_LABELS: Record<DeployBlocker, string> = {
-  deprecated: 'dépôt déprécié',
-  no_server: 'aucun serveur de déploiement choisi',
+/** Ce qui empêche un serveur choisi de déployer, en clair. */
+const SERVER_BLOCKER_LABELS: Partial<Record<DeployBlocker, string>> = {
   key_revoked: 'clé du serveur révoquée',
-  untested: 'connexion au serveur à tester',
-  no_script: 'aucun script de déploiement',
+  untested: 'connexion à tester',
+}
+
+/** Étape de l'enchaînement du workflow automatique, en pastille. */
+function ChainChip({ icon, children, tone }: { icon: IconName; children: ReactNode; tone?: 'skipped' | 'warning' }) {
+  return (
+    <span className={`auto-deploy-chip${tone ? ` is-${tone}` : ''}`}>
+      <Icon name={icon} size={12} />
+      {children}
+    </span>
+  )
+}
+
+/** Dernière étape de l'enchaînement : le déploiement sur le serveur du dépôt, ou son saut faute de serveur ou de script. */
+function DeployChip({ repoId, deploy }: { repoId: string; deploy: RepoDeployResponse | null }) {
+  const blocker = deploy?.blocker ?? null
+  const server = deploy?.server?.server.name ?? null
+  if (blocker === 'no_server' || blocker === 'no_script') {
+    return (
+      <>
+        <ChainChip icon="circle-minus" tone="skipped">
+          Déploiement sauté · {blocker === 'no_server' ? 'aucun serveur' : 'aucun script'}
+        </ChainChip>
+        <a className="link auto-deploy-link" href={hrefs.repoDeploy(repoId)}>
+          {blocker === 'no_server' ? 'Choisir un serveur' : 'Écrire le script'}
+        </a>
+      </>
+    )
+  }
+  const warning = blocker ? SERVER_BLOCKER_LABELS[blocker] : undefined
+  return (
+    <ChainChip icon={warning ? 'triangle-alert' : 'rocket'} tone={warning ? 'warning' : undefined}>
+      Déploiement{server && ` · ${server}`}
+      {warning && ` · ${warning}`}
+    </ChainChip>
+  )
 }
 
 /**
- * Option du menu de « Corriger » qui active le workflow automatique du dépôt :
- * merge de la pull request une fois ses checks verts, puis déploiement. Tant
- * que le dépôt ne peut pas être déployé, l'activation est grisée et la raison
- * remplace le détail ; la désactivation reste toujours possible.
+ * Carte du workflow automatique, au-dessus des onglets : l'enchaînement qui
+ * suit « Corriger » (pull request, merge une fois les checks verts, puis
+ * déploiement) et son interrupteur, retenu par dépôt. Sans serveur ou sans
+ * script, le déploiement est annoncé comme sauté, avec le lien qui y remédie.
  */
-function AutoDeployOption({ view, deploy, onChanged }: { view: RepoView; deploy: RepoDeployResponse | null; onChanged: () => void }) {
+function AutoDeployCard({ view, deploy, onChanged }: { view: RepoView; deploy: RepoDeployResponse | null; onChanged: () => void }) {
   const [busy, setBusy] = useState(false)
   const enabled = view.repo.autoDeploy
-  const blocker = deploy?.blocker ?? null
-  const server = deploy?.server?.server.name ?? null
 
   async function toggle(next: boolean) {
     setBusy(true)
@@ -270,29 +300,31 @@ function AutoDeployOption({ view, deploy, onChanged }: { view: RepoView; deploy:
   }
 
   return (
-    <div className="scope-option auto-deploy-option">
-      <Icon name="zap" size={14} className="auto-deploy-icon" />
-      <span className="scope-option-text">
-        <span className="scope-option-label">Merger et déployer ensuite</span>
-        <span className="scope-option-detail">
-          {!enabled && blocker ? `Indisponible : ${DEPLOY_BLOCKER_LABELS[blocker]}` : `checks verts, puis ${server ?? 'le serveur du dépôt'}`}
-        </span>
+    <section className="auto-deploy-card">
+      <span className={`auto-deploy-badge${enabled ? ' is-on' : ''}`}>
+        <Icon name="zap" size={20} />
       </span>
-      <Toggle
-        checked={enabled}
-        label="Merger et déployer après la correction"
-        disabled={busy || deploy === null || (!enabled && blocker !== null)}
-        onChange={(next) => void toggle(next)}
-      />
-    </div>
+      <div className="auto-deploy-text">
+        <span className="auto-deploy-title">Workflow automatique</span>
+        <div className="auto-deploy-chain">
+          <ChainChip icon="wrench">Correction et PR</ChainChip>
+          <Icon name="chevron-right" size={14} className="auto-deploy-arrow" />
+          <ChainChip icon="git-merge">Merge, checks verts</ChainChip>
+          <Icon name="chevron-right" size={14} className="auto-deploy-arrow" />
+          <DeployChip repoId={view.repo.id} deploy={deploy} />
+        </div>
+      </div>
+      <span className={`auto-deploy-state${enabled ? ' is-on' : ''}`}>{enabled ? 'Activé' : 'Désactivé'}</span>
+      <Toggle checked={enabled} label="Workflow automatique" disabled={busy} onChange={(next) => void toggle(next)} />
+    </section>
   )
 }
 
 /**
  * Écran d'un dépôt : ses alertes Dependabot ouvertes, son historique et son
  * déploiement en trois onglets, et la correction ; un dépôt déprécié ne se
- * corrige pas. Avec le workflow automatique, « Corriger et déployer » et une
- * pastille sous le titre annoncent le merge et le déploiement qui suivent.
+ * corrige pas. Au-dessus des onglets, la carte du workflow automatique règle
+ * ce qui suit « Corriger ».
  */
 export function RepoScreen({ repoId, tab, deploymentId }: { repoId: string; tab: RepoTab; deploymentId: string | null }) {
   const polled = usePolling(`repo:${repoId}`, () => api.getRepo(repoId), POLL_MS)
@@ -361,12 +393,6 @@ export function RepoScreen({ repoId, tab, deploymentId }: { repoId: string; tab:
               'synchronisation…'
             )}
           </div>
-          {repo.autoDeploy && !repo.deprecatedAt && (
-            <p className="auto-deploy-pill">
-              <Icon name="zap" size={12} />
-              Workflow automatique : PR, merge, déploiement sur {deploy.data?.server?.server.name ?? 'le serveur du dépôt'}
-            </p>
-          )}
         </div>
         <div className="page-actions">
           {!repo.deprecatedAt && <DeployButton view={view} onChanged={polled.reload} />}
@@ -388,28 +414,23 @@ export function RepoScreen({ repoId, tab, deploymentId }: { repoId: string; tab:
               Corriger
             </button>
           ) : (
-            <ScopeButton
-              variant="primary"
-              icon={repo.autoDeploy ? 'zap' : 'wrench'}
-              label={repo.autoDeploy ? 'Corriger et déployer' : 'Corriger'}
-              disabled={starting}
-              onLaunch={(scope) => void fix(scope)}
-              extra={
-                <AutoDeployOption
-                  view={view}
-                  deploy={deploy.data}
-                  onChanged={() => {
-                    polled.reload()
-                    deploy.reload()
-                  }}
-                />
-              }
-            />
+            <ScopeButton variant="primary" icon="wrench" label="Corriger" disabled={starting} onLaunch={(scope) => void fix(scope)} />
           )}
         </div>
       </div>
 
       {repo.syncError && <p className="banner banner-error">{repo.syncError}</p>}
+
+      {!repo.deprecatedAt && (
+        <AutoDeployCard
+          view={view}
+          deploy={deploy.data}
+          onChanged={() => {
+            polled.reload()
+            deploy.reload()
+          }}
+        />
+      )}
 
       <nav className="tabs">
         <a className={`tab${tab === 'alerts' ? ' is-active' : ''}`} href={hrefs.repo(repo.id)}>

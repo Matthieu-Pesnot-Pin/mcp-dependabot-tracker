@@ -1,12 +1,13 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import type { Deployment } from "../../shared/schemas/deploy.schema.js";
+import type { DeployBlocker, Deployment } from "../../shared/schemas/deploy.schema.js";
 import {
   DEFAULT_COMMIT_MESSAGE,
   type AuditScope,
   type Change,
   type Delivery,
+  type DeploySkipReason,
   type Operation,
   type OperationKind,
   type Origin,
@@ -51,9 +52,9 @@ export interface OperationContext {
   deliveryTiming?: DeliveryTiming;
 }
 
-/** Déploiements dont le workflow automatique a besoin : vérifier, lancer, attendre et interrompre. */
+/** Déploiements dont le workflow automatique a besoin : obstacle, lancement, attente et interruption. */
 export interface DeliveryTarget {
-  assertDeployable(repo: Repo): void;
+  blocker(repo: Repo): DeployBlocker | null;
   start(repoId: string): Promise<Deployment>;
   finished(id: string): Promise<Deployment>;
   cancel(id: string): Promise<Deployment>;
@@ -201,7 +202,7 @@ function newOperation(repo: Repo, kind: OperationKind, origin: Origin, scope: Au
 
 /** Suite d'une correction en workflow automatique, avant son merge. */
 function newDelivery(): Delivery {
-  return { merge: "pending", deploy: "pending", checks: null, mergeCommit: null, deploymentId: null, error: null };
+  return { merge: "pending", deploy: "pending", checks: null, mergeCommit: null, deploymentId: null, deploySkipped: null, error: null };
 }
 
 /** État final d'une étape : une étape en attente est passée, une étape en cours passée (annulation) ou en échec. */
@@ -702,12 +703,23 @@ function deployFailed(runner: Runner, ctx: OperationContext, message: string): f
   return false;
 }
 
+/** Déploiement sauté faute de serveur ou de script : la raison est enregistrée et le dépôt passe « à déployer ». */
+function deploySkipped(runner: Runner, ctx: OperationContext, reason: DeploySkipReason): true {
+  runner.log(reason === "no_server" ? "Deployment skipped: the repository has no deployment server." : "Deployment skipped: the repository has no deployment script.");
+  setDelivery(runner, { deploy: "skipped", deploySkipped: reason });
+  ctx.store.updateRepo(runner.operation.repoId, (repo) => (repo.deployPendingAt === null ? { ...repo, deployPendingAt: now() } : repo));
+  return true;
+}
+
 /**
  * Déploiement du dépôt sur son serveur, attendu jusqu'à sa fin ; l'annulation
- * de l'opération interrompt le déploiement. Rend faux quand il n'a pas réussi.
+ * de l'opération interrompt le déploiement. Sans serveur ou sans script, le
+ * déploiement est sauté. Rend faux quand il a été lancé et n'a pas réussi.
  */
 async function deployStep(runner: Runner, ctx: OperationContext): Promise<boolean> {
-  setDelivery(runner, { deploy: "running", deploymentId: null, error: null });
+  const blocker = ctx.deliveries.blocker(ctx.store.getRepo(runner.operation.repoId));
+  if (blocker === "no_server" || blocker === "no_script") return deploySkipped(runner, ctx, blocker);
+  setDelivery(runner, { deploy: "running", deploymentId: null, deploySkipped: null, error: null });
   let deployment: Deployment;
   try {
     deployment = await ctx.deliveries.start(runner.operation.repoId);
@@ -732,7 +744,7 @@ async function deployStep(runner: Runner, ctx: OperationContext): Promise<boolea
   return deployFailed(runner, ctx, deployment.status === "cancelled" ? "The deployment was interrupted." : (deployment.error ?? "The deployment failed."));
 }
 
-/** Merge, s'il n'est pas déjà fait, puis déploiement ; rend faux à la première étape qui échoue. */
+/** Merge, s'il n'est pas déjà fait, puis déploiement ou son saut ; rend faux à la première étape qui échoue. */
 async function deliver(runner: Runner, ctx: OperationContext): Promise<boolean> {
   if (runner.operation.delivery!.merge !== "done" && !(await mergeStep(runner, ctx))) return false;
   return deployStep(runner, ctx);
@@ -820,15 +832,14 @@ function inBackground(ctx: OperationContext, id: string, run: Promise<Operation>
  * corrections par Claude s'il reste des vulnérabilités et que `plan` les
  * demande, puis commit, push et pull request s'il y a quelque chose à pousser.
  * Quand le dépôt a activé le workflow automatique, la pull request est ensuite
- * mergée une fois ses checks verts, puis le dépôt déployé. Refusé si une
- * opération est en cours sur le dépôt, s'il est déprécié, ou si son workflow
- * automatique ne peut pas déployer.
+ * mergée une fois ses checks verts, puis le dépôt déployé s'il a un serveur et
+ * un script. Refusé si une opération est en cours sur le dépôt, ou s'il est
+ * déprécié.
  */
 export function startFix(ctx: OperationContext, repoId: string, origin: Origin, plan: FixPlan): Operation {
   ctx.githubConfig();
   const repo = ctx.store.getRepo(repoId);
   assertNotDeprecated(repo);
-  if (repo.autoDeploy) ctx.deliveries.assertDeployable(repo);
   const operation = ctx.store.createOperation({ ...newOperation(repo, "fix", origin, plan.scope), delivery: repo.autoDeploy ? newDelivery() : null });
   const run = execute(ctx, operation.id, async (runner) => {
     await cloneStep(runner);
@@ -851,8 +862,8 @@ export function startFix(ctx: OperationContext, repoId: string, origin: Origin, 
 /**
  * Reprend la suite automatique d'une correction terminée qui s'est arrêtée :
  * le merge s'il n'est pas fait, puis le déploiement, en arrière-plan. Refusé
- * pendant une opération sur le dépôt, quand il n'y a rien à reprendre, ou
- * quand le dépôt ne peut pas être déployé.
+ * pendant une opération sur le dépôt, ou quand il n'y a rien à reprendre : la
+ * pull request est mergée, et déployée ou sans déploiement.
  */
 export function retryDelivery(ctx: OperationContext, id: string): Operation {
   ctx.githubConfig();
@@ -860,16 +871,16 @@ export function retryDelivery(ctx: OperationContext, id: string): Operation {
   const delivery = operation.delivery;
   if (!delivery || !operation.pullRequest) throw new ConflictError(`Operation ${id} has no automatic merge and deployment to resume.`);
   if (delivery.merge === "done" && delivery.deploy === "done") throw new ConflictError(`The pull request of operation ${id} is already merged and deployed.`);
+  if (delivery.merge === "done" && delivery.deploySkipped !== null) throw new ConflictError(`The pull request of operation ${id} is already merged; its deployment was skipped (${delivery.deploySkipped}).`);
   const active = ctx.store.activeOperation(operation.repoId);
   if (active) throw new ConflictError(`An operation is in progress on ${operation.repoId} (${active.id}): wait for it to finish or cancel it.`);
-  ctx.deliveries.assertDeployable(ctx.store.getRepo(operation.repoId));
   const mergedBefore = delivery.merge === "done";
   const resumed = ctx.store.updateOperation(id, (current) => ({
     ...current,
     status: "running",
     cancelRequested: false,
     error: null,
-    delivery: { ...delivery, merge: mergedBefore ? "done" : "pending", deploy: "pending", deploymentId: null, error: null },
+    delivery: { ...delivery, merge: mergedBefore ? "done" : "pending", deploy: "pending", deploymentId: null, deploySkipped: null, error: null },
   }));
   const run = execute(ctx, id, async (runner) => finish(runner, await deliver(runner, ctx)));
   inBackground(ctx, id, auditAfterMerge(ctx, run, mergedBefore));

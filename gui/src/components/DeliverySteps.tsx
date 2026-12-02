@@ -155,7 +155,7 @@ function DeploymentClock({ id }: { id: string }) {
   return <>{`${line}${duration(deployment.createdAt, deployment.endedAt)}`}</>
 }
 
-/** Déploiement sur le serveur du dépôt : en direct, réussi, ou raison de l'échec avec la relance. */
+/** Déploiement sur le serveur du dépôt : en direct, réussi, sauté faute de serveur ou de script, ou raison de l'échec avec la relance. */
 function DeployStep({ operation, onResumed }: { operation: Operation; onResumed: () => void }) {
   const delivery = operation.delivery!
   const id = delivery.deploymentId
@@ -172,7 +172,9 @@ function DeployStep({ operation, onResumed }: { operation: Operation; onResumed:
         : delivery.deploy === 'failed'
           ? <span className="error-text">en échec</span>
           : delivery.deploy === 'skipped'
-            ? 'non lancé'
+            ? delivery.deploySkipped
+              ? <>sauté : {delivery.deploySkipped === 'no_server' ? 'aucun serveur' : 'aucun script'} de déploiement · <a className="link" href={hrefs.deploy()}>À déployer</a></>
+              : 'non lancé'
             : null
 
   return (
@@ -196,7 +198,7 @@ function DeployStep({ operation, onResumed }: { operation: Operation; onResumed:
 
 /**
  * Suite d'une correction en workflow automatique, sous ses étapes : merge de
- * la pull request une fois ses checks verts, puis déploiement.
+ * la pull request une fois ses checks verts, puis déploiement ou son saut.
  */
 export function DeliverySteps({ operation, onResumed }: { operation: Operation; onResumed: () => void }) {
   return (

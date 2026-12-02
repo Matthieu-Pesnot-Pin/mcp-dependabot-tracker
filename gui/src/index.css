@@ -495,43 +495,99 @@ code {
   color: var(--faint);
 }
 
-.scope-menu:has(.scope-extra) {
-  width: 340px;
+.auto-deploy-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 28px;
+  padding: 14px 20px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
 }
 
-.scope-extra {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--border-strong);
-}
-
-.scope-option.auto-deploy-option {
-  gap: 10px;
-  cursor: default;
-}
-
-.scope-option.auto-deploy-option:hover {
-  background: none;
-}
-
-.auto-deploy-icon {
+.auto-deploy-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  align-self: flex-start;
-  margin-top: 2px;
-  color: var(--accent-soft);
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  color: var(--faint);
+  background: #1a1e2b;
 }
 
-.auto-deploy-pill {
+.auto-deploy-badge.is-on {
+  color: var(--accent-soft);
+  background: var(--brand-bg);
+}
+
+.auto-deploy-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.auto-deploy-title {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.auto-deploy-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.auto-deploy-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-top: 10px;
-  padding: 4px 12px;
+  padding: 3px 10px;
   font-size: 12px;
-  color: var(--accent-soft);
-  background: var(--brand-bg);
-  border: 1px solid #2a3160;
+  color: var(--text-soft);
+  background: #1a1e2b;
+  border: 1px solid var(--border-strong);
   border-radius: 12px;
+}
+
+.auto-deploy-chip svg {
+  color: var(--muted);
+}
+
+.auto-deploy-chip.is-skipped {
+  color: var(--faint);
+  background: var(--panel);
+}
+
+.auto-deploy-chip.is-skipped svg {
+  color: var(--faint);
+}
+
+.auto-deploy-chip.is-warning,
+.auto-deploy-chip.is-warning svg {
+  color: var(--warning);
+}
+
+.auto-deploy-arrow {
+  color: var(--faint);
+}
+
+.auto-deploy-link {
+  font-size: 12px;
+}
+
+.auto-deploy-state {
+  font-size: 13px;
+  color: var(--faint);
+}
+
+.auto-deploy-state.is-on {
+  color: var(--accent-soft);
 }
 
 .dev-tag {

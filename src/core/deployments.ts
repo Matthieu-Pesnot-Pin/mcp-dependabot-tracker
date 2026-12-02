@@ -332,12 +332,12 @@ export class Deployer {
 
   /**
    * Active ou désactive le workflow automatique du dépôt : une correction
-   * enchaîne alors le merge de sa pull request et le déploiement. L'activation
-   * est refusée tant que le dépôt ne peut pas être déployé.
+   * enchaîne alors le merge de sa pull request, puis le déploiement quand le
+   * dépôt a un serveur et un script. L'activation est refusée sur un dépôt déprécié.
    */
   setAutoDeploy(repoId: string, enabled: boolean): Repo {
     const repo = this.store.getRepo(repoId);
-    if (enabled) this.assertDeployable(repo);
+    if (enabled) assertNotDeprecated(repo);
     return this.store.updateRepo(repo.id, (current) => ({ ...current, autoDeploy: enabled }));
   }
 

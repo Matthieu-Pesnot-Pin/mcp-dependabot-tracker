@@ -102,7 +102,8 @@ export type Category = z.infer<typeof CategorySchema>;
  * `deployServerId` le serveur sur lequel il se déploie, null s'il n'en a pas ;
  * `deployScript` le script shell qui le déploie sur ce serveur ;
  * `autoDeploy` vrai quand une correction enchaîne le merge de sa pull request,
- * une fois ses checks verts, puis le déploiement.
+ * une fois ses checks verts, puis le déploiement quand le dépôt a un serveur
+ * et un script.
  */
 export const RepoSchema = z.object({
   id: z.string(),
@@ -255,10 +256,20 @@ export const RepairSchema = z.object({
 export type Repair = z.infer<typeof RepairSchema>;
 
 /**
+ * Ce qui fait sauter le déploiement du workflow automatique : le dépôt n'a pas
+ * de serveur de déploiement, ou pas de script.
+ */
+export const DEPLOY_SKIP_REASONS = ["no_server", "no_script"] as const;
+
+export type DeploySkipReason = (typeof DEPLOY_SKIP_REASONS)[number];
+
+/**
  * Suite d'une correction lancée en workflow automatique : merge de sa pull
  * request une fois ses checks verts, puis déploiement sur le serveur du dépôt.
  * `checks` est le nombre de checks verts au merge ; `mergeCommit` le commit
- * du merge ; `deploymentId` le déploiement lancé ; `error` la raison de l'arrêt.
+ * du merge ; `deploymentId` le déploiement lancé ; `deploySkipped` la raison
+ * pour laquelle le déploiement a été sauté, null s'il ne l'a pas été ;
+ * `error` la raison de l'arrêt.
  */
 export const DeliverySchema = z.object({
   merge: z.enum(STEP_STATES),
@@ -266,6 +277,7 @@ export const DeliverySchema = z.object({
   checks: z.number().int().nullable(),
   mergeCommit: z.string().nullable(),
   deploymentId: z.string().nullable(),
+  deploySkipped: z.enum(DEPLOY_SKIP_REASONS).nullable(),
   error: z.string().nullable(),
 });
 

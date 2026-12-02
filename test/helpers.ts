@@ -6,7 +6,7 @@ import os from "os";
 import path from "path";
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "child_process";
 import { fileURLToPath, pathToFileURL } from "url";
-import type { Deployment } from "../shared/schemas/deploy.schema.js";
+import type { DeployBlocker, Deployment } from "../shared/schemas/deploy.schema.js";
 import type { Repo } from "../shared/schemas/model.schema.js";
 import { ConflictError } from "../src/core/errors.js";
 import type { DeliveryTarget } from "../src/core/operations.js";
@@ -373,22 +373,23 @@ export class FakeGitHub {
 }
 
 /**
- * Faux déploiements du workflow automatique : `blocker` refuse le déploiement,
- * `outcome` décide de l'issue de chaque déploiement lancé, terminé aussitôt ;
- * `started` liste les dépôts déployés, dans l'ordre.
+ * Faux déploiements du workflow automatique : `obstacle` est ce qui empêche de
+ * déployer (un déploiement lancé malgré lui est refusé), `outcome` décide de
+ * l'issue de chaque déploiement lancé, terminé aussitôt ; `started` liste les
+ * dépôts déployés, dans l'ordre.
  */
 export class FakeDeliveries implements DeliveryTarget {
-  blocker: string | null = null;
+  obstacle: DeployBlocker | null = null;
   outcome: { status: Deployment["status"]; error: string | null } = { status: "done", error: null };
   readonly started: string[] = [];
   private readonly deployments = new Map<string, Deployment>();
 
-  assertDeployable(repo: Repo): void {
-    if (this.blocker) throw new ConflictError(`${repo.id}: ${this.blocker}`);
+  blocker(_repo: Repo): DeployBlocker | null {
+    return this.obstacle;
   }
 
   async start(repoId: string): Promise<Deployment> {
-    if (this.blocker) throw new ConflictError(`${repoId}: ${this.blocker}`);
+    if (this.obstacle) throw new ConflictError(`${repoId}: ${this.obstacle}`);
     this.started.push(repoId);
     const at = new Date().toISOString();
     const deployment: Deployment = {

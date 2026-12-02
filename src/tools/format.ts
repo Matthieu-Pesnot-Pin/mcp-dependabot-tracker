@@ -41,7 +41,7 @@ export function describeRepo(view: RepoView): string {
   if (repo.pullRequests.length > 0) {
     lines.push(`  Pull requests opened by the tracker, not merged yet: ${repo.pullRequests.map((pull) => `#${pull.number} ${pull.url}`).join(", ")}`);
   }
-  if (repo.autoDeploy) lines.push("  Automatic workflow: a fix merges its pull request once its checks pass, then deploys the repository.");
+  if (repo.autoDeploy) lines.push("  Automatic workflow: a fix merges its pull request once its checks pass, then deploys the repository when it has a deployment server and a script.");
   if (view.unfixable.length > 0) lines.push(`  Last audit found no published fix for: ${view.unfixable.join(", ")}`);
   if (view.cleanAudit) {
     const { at, scope } = view.cleanAudit;
@@ -138,7 +138,7 @@ export function describeOperation(operation: Operation): string {
   }
   const delivery = operation.delivery;
   if (delivery) {
-    lines.push(`- Automatic workflow: merge ${delivery.merge}${delivery.mergeCommit ? ` (merge commit ${delivery.mergeCommit})` : ""}, deployment ${delivery.deploy}${delivery.deploymentId ? ` (${delivery.deploymentId})` : ""}`);
+    lines.push(`- Automatic workflow: merge ${delivery.merge}${delivery.mergeCommit ? ` (merge commit ${delivery.mergeCommit})` : ""}, deployment ${delivery.deploy}${delivery.deploymentId ? ` (${delivery.deploymentId})` : ""}${delivery.deploySkipped ? ` (${delivery.deploySkipped === "no_server" ? "no deployment server" : "no deployment script"}; the repository is marked to deploy)` : ""}`);
     if (delivery.error) lines.push(`- Automatic workflow stopped: ${delivery.error}`);
   }
   if (operation.error) lines.push(`- Error: ${operation.error}`);

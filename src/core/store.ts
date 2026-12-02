@@ -77,7 +77,8 @@ const FORMER_WAITING_STATUSES = ["waiting_force", "waiting_repair", "waiting_pus
  * l'étape est passée ; sans périmètre, l'audit a couvert toutes les
  * dépendances. Une opération qui attendait une décision de l'utilisateur est
  * annulée ; des corrections par Claude sans déroulé en ont un vide ; sans
- * suite de workflow automatique, il n'y en a aucune.
+ * suite de workflow automatique, il n'y en a aucune ; une suite sans raison
+ * de déploiement sauté n'en a aucune.
  */
 function normalizeOperation(operation: any): unknown {
   if (operation === null || typeof operation !== "object") return operation;
@@ -88,7 +89,7 @@ function normalizeOperation(operation: any): unknown {
     steps: operation.steps && typeof operation.steps === "object" ? { repair: "skipped", ...operation.steps } : operation.steps,
     counts: operation.counts && typeof operation.counts === "object" ? { afterRepair: null, ...operation.counts } : operation.counts,
     repair: operation.repair ? { events: [], ...operation.repair } : null,
-    delivery: operation.delivery ?? null,
+    delivery: operation.delivery ? { deploySkipped: null, ...operation.delivery } : null,
     scope: operation.scope ?? "all",
     projects: Array.isArray(operation.projects)
       ? operation.projects.map((project: unknown) => (typeof project === "string" ? { path: project, manager: "npm" } : project))

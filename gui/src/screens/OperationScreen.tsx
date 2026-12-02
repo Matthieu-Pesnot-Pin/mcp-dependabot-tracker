@@ -364,7 +364,7 @@ export function OperationScreen({ repoId, operationId }: { repoId: string; opera
             {operation.delivery && (
               <span className="auto-deploy-mark">
                 <Icon name="zap" size={12} />
-                Corriger et déployer ·{' '}
+                {operation.delivery.deploySkipped ? 'Corriger et merger' : 'Corriger et déployer'} ·{' '}
               </span>
             )}
             Lancée par {operation.origin === 'agent' ? "l'agent" : 'vous'} · clone temporaire de {operation.baseBranch} · {SCOPE_LABELS[operation.scope]}
