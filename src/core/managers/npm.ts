@@ -4,8 +4,12 @@ import { TrackerError } from "../errors.js";
 import { PACKAGES_PROPERTY, nameArg, onlyFields, packagesArg } from "./tool-args.js";
 import { projectLabel, runManager, type Lockfile, type ManagerContext, type PackageManager } from "./types.js";
 
-/** Image des commandes npm : Node.js LTS, npm compris. */
-export const NODE_IMAGE = "docker.io/library/node:26-slim";
+/**
+ * Image des commandes npm : Node.js LTS, npm compris. L'image complète (et non
+ * `-slim`) apporte python3, make et g++ : `npm ci` compile les modules natifs
+ * (ex. better-sqlite3) qui n'ont pas de binaire précompilé pour cette version de Node.
+ */
+export const NODE_IMAGE = "docker.io/library/node:26";
 
 /**
  * Variables des commandes npm : cache de l'opération, ni avis de mise à jour

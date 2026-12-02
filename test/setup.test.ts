@@ -198,4 +198,5 @@ test("the unit opens the data directory to writes only when it is outside the ho
   assert.match(renderSystemdUnit(layout), /^ReadWritePaths=\/var\/lib\/t \/run\/user\/990$/m);
   assert.match(renderSystemdUnit({ ...layout, dataDir: "/srv/t" }), /^ReadWritePaths=\/var\/lib\/t \/srv\/t \/run\/user\/990$/m);
   assert.match(renderSystemdUnit(layout), /^ExecStart=\/usr\/bin\/node \/opt\/t\/dist\/src\/index\.js serve$/m);
+  assert.match(renderSystemdUnit(layout), /^ExecStartPre=-\/bin\/sh -c 'f=\/run\/user\/990\/libpod\/tmp\/pause\.pid; .*kill "\$\$pid"; fi; rm -f "\$\$f"; exit 0'$/m);
 });
