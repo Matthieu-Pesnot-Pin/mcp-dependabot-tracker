@@ -9,6 +9,7 @@ import { twoFactor } from "better-auth/plugins/two-factor";
 
 import { ConflictError, NotFoundError, TrackerError } from "./errors.js";
 import type { AuthEnv } from "./server-config.js";
+import type { TerminalAccount } from "./terminals.js";
 
 /**
  * En-tête où le serveur écrit l'adresse du client, calculée depuis la socket
@@ -92,6 +93,13 @@ export function closeAuth(auth: Auth): void {
 export async function migrateAuth(auth: Auth): Promise<void> {
   const { runMigrations } = await getMigrations(auth.options);
   await runMigrations();
+}
+
+/** Compte de la session portée par `headers`, null sans session ouverte. */
+export async function terminalAccount(auth: Auth, headers: Headers): Promise<TerminalAccount | null> {
+  const session = await auth.api.getSession({ headers });
+  if (!session) return null;
+  return { id: session.user.id, email: session.user.email, twoFactor: session.user.twoFactorEnabled === true };
 }
 
 /** Nouveau secret de session : 48 octets aléatoires en base64. */

@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { BranchSelector } from '../components/BranchSelector'
 import { CategorySelector } from '../components/CategorySelector'
 import { DeployTab } from '../components/deploy/DeployTab'
+import { TerminalTab } from '../components/deploy/TerminalTab'
 import { Icon, type IconName } from '../components/Icon'
 import { OperationHistory } from '../components/OperationHistory'
 import { ScopeButton } from '../components/ScopeButton'
@@ -321,8 +322,8 @@ function AutoDeployCard({ view, deploy, onChanged }: { view: RepoView; deploy: R
 }
 
 /**
- * Écran d'un dépôt : ses alertes Dependabot ouvertes, son historique et son
- * déploiement en trois onglets, et la correction ; un dépôt déprécié ne se
+ * Écran d'un dépôt : ses alertes Dependabot ouvertes, son historique, son
+ * déploiement et son terminal en quatre onglets, et la correction ; un dépôt déprécié ne se
  * corrige pas. Au-dessus des onglets, la carte du workflow automatique règle
  * ce qui suit « Corriger ».
  */
@@ -444,6 +445,9 @@ export function RepoScreen({ repoId, tab, deploymentId }: { repoId: string; tab:
         <a className={`tab${tab === 'deploy' ? ' is-active' : ''}`} href={hrefs.repoDeploy(repo.id)}>
           Déploiement
         </a>
+        <a className={`tab${tab === 'terminal' ? ' is-active' : ''}`} href={hrefs.repoTerminal(repo.id)}>
+          Terminal
+        </a>
       </nav>
 
       {tab === 'alerts' ? (
@@ -453,6 +457,8 @@ export function RepoScreen({ repoId, tab, deploymentId }: { repoId: string; tab:
         </>
       ) : tab === 'deploy' ? (
         <DeployTab repo={repo} deploymentId={deploymentId} />
+      ) : tab === 'terminal' ? (
+        <TerminalTab repoId={repo.id} />
       ) : history.data ? (
         <OperationHistory repoId={repo.id} operations={operations} />
       ) : (

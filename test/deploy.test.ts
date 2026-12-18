@@ -90,7 +90,7 @@ test("a new server gets its own key pair, kept encrypted on disk, and an install
   assert.equal(srv.id, "preprod-2");
   assert.match(srv.publicKey, /^ssh-ed25519 \S+ dependabot-tracker@preprod-2$/);
   assert.equal(srv.testedAt, null);
-  assert.ok(installCommand.includes(`'restrict ${srv.publicKey}' > ~/.ssh/authorized_keys.d/dependabot-tracker`), installCommand);
+  assert.ok(installCommand.includes(`'restrict,pty ${srv.publicKey}' > ~/.ssh/authorized_keys.d/dependabot-tracker`), installCommand);
   assert.ok(installCommand.includes("/etc/ssh/sshd_config.d/10-dependabot-tracker.conf"), installCommand);
   assert.equal(created.json.privateKeyEncrypted, undefined);
 
@@ -116,7 +116,7 @@ test("the connection test fails until the key is installed, then records the hos
   const lines = fs.readFileSync(ssh.keyFile, "utf-8").trim().split("\n");
   assert.equal(lines.length, 2, lines.join("\n"));
   assert.equal(lines[0], `restrict ${other}`);
-  assert.match(lines[1], /^restrict,from="127\.0\.0\.1" ssh-ed25519 /);
+  assert.match(lines[1], /^restrict,pty,from="127\.0\.0\.1" ssh-ed25519 /);
 
   const again = await call("POST", `deploy-servers/${serverId}/test`);
   assert.equal(again.status, 200, again.json.error);
@@ -265,7 +265,7 @@ test("a rotation replaces the key on the server and in the tracker, keeps its ad
   assert.notEqual(after.publicKey, before.publicKey);
   assert.equal(after.allowedFrom, "127.0.0.1");
   assert.ok(after.testedAt);
-  assert.deepEqual(keyLines(), [`restrict ${OTHER_KEY}`, `restrict,from="127.0.0.1" ${after.publicKey}`]);
+  assert.deepEqual(keyLines(), [`restrict ${OTHER_KEY}`, `restrict,pty,from="127.0.0.1" ${after.publicKey}`]);
 
   await call("PUT", "repos/octo/app/deploy/script", { script: "echo rotated\n" });
   const deployment = await deploy();

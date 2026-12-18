@@ -126,6 +126,7 @@ test("setup installs the packages, the service account with a free sub-id range,
     const site = fs.readFileSync(path.join(machine.root, "etc", "nginx", "sites-enabled", "dependabot-tracker"), "utf-8");
     assert.match(site, /server_name deps\.example\.com;/);
     assert.match(site, /proxy_pass http:\/\/127\.0\.0\.1:4700;/);
+    assert.match(site, /location \/api\/terminals\/ \{[^}]*proxy_set_header Upgrade \$http_upgrade;[^}]*proxy_set_header Connection "upgrade";/);
   } finally {
     delete process.env.SETUP_ADMIN_PASSWORD;
     temp.cleanup();

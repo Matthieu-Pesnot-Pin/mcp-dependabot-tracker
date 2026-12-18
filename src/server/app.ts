@@ -37,10 +37,11 @@ import {
   type DeploymentResponse,
   type DeployServersResponse,
 } from "../../shared/schemas/deploy.schema.js";
+import { TerminalSizeSchema, type RepoTerminalResponse, type TerminalTicketResponse } from "../../shared/schemas/terminal.schema.js";
 import type { Operation } from "../../shared/schemas/model.schema.js";
 import { SaveSettingsBodySchema } from "../../shared/schemas/settings.schema.js";
 import { setupCommand } from "../cli/setup-mcp.js";
-import { AUTH_BASE_PATH, CLIENT_IP_HEADER, type Auth } from "../core/auth.js";
+import { AUTH_BASE_PATH, CLIENT_IP_HEADER, terminalAccount, type Auth } from "../core/auth.js";
 import { authenticateAgent, createAgentToken, listAgentTokens, revokeAgentToken } from "../core/agent-tokens.js";
 import type { AuditAll } from "../core/audit-all.js";
 import type { Deployer } from "../core/deployments.js";
@@ -73,6 +74,7 @@ import {
 } from "../core/repos.js";
 import { readSettings, saveSettings, settingsView, testOrganizer, type SettingsChecks } from "../core/settings.js";
 import type { Store } from "../core/store.js";
+import { IDLE_MINUTES, type TerminalAccount, type TerminalManager } from "../core/terminals.js";
 import { APP_VERSION } from "../version.js";
 
 /** Ce dont les routes ont besoin : données, opérations, réglages, authentification et adresse publique du serveur. */
@@ -87,6 +89,8 @@ export interface ServerContext {
   auditAll: AuditAll;
   /** Serveurs de déploiement, scripts et déploiements des dépôts. */
   deployer: Deployer;
+  /** Terminaux ouverts sur les serveurs de déploiement. */
+  terminals: TerminalManager;
   settingsChecks: SettingsChecks;
   /** Dossier de la SPA compilée (`gui/dist`). */
   staticRoot: string;
@@ -149,7 +153,7 @@ function statusOf(err: unknown): ContentfulStatusCode {
 
 /** Application Hono du serveur : authentification, API de la GUI, API des agents, fichiers de la SPA. */
 export function createApp(ctx: ServerContext): Hono {
-  const { store, dataDir, github, operations, auditAll, deployer } = ctx;
+  const { store, dataDir, github, operations, auditAll, deployer, terminals } = ctx;
   const app = new Hono();
 
   /** Rend le résultat de `fn` en JSON, ou `{ error }` avec le code HTTP de l'erreur. */
@@ -305,6 +309,7 @@ export function createApp(ctx: ServerContext): Hono {
       if (deployer.deployments.active(repo.id)) throw new ConflictError(`A deployment is running on ${repo.id}: interrupt it before removing the repository.`);
       store.removeRepo(repo.id);
       deployer.deployments.removeRepo(repo.id);
+      terminals.closeForRepo(repo.id, "Le dépôt a été retiré du suivi.");
       return { removed: true };
     })
   );
@@ -402,7 +407,12 @@ export function createApp(ctx: ServerContext): Hono {
   app.post("/api/deploy-servers", (c) => withBody(c, DeployServerBodySchema, (body) => deployer.servers.view(deployer.servers.create(body))));
 
   app.put("/api/deploy-servers/:id", (c) =>
-    withBody(c, DeployServerBodySchema, (body) => deployer.servers.view(deployer.servers.update(c.req.param("id"), body)))
+    withBody(c, DeployServerBodySchema, (body) => {
+      const before = deployer.servers.get(c.req.param("id"));
+      const server = deployer.servers.update(before.id, body);
+      if (server.host !== before.host || server.port !== before.port || server.username !== before.username) terminals.closeForServer(server.id, "La connexion au serveur a été modifiée.");
+      return deployer.servers.view(server);
+    })
   );
 
   app.delete("/api/deploy-servers/:id", (c) =>
@@ -425,13 +435,26 @@ export function createApp(ctx: ServerContext): Hono {
 
   app.post("/api/deploy-servers/:id/key/rotate", (c) => respond(c, () => withIdleServer(c, (id) => deployer.servers.rotate(id))));
 
-  app.post("/api/deploy-servers/:id/key/revoke", (c) => respond(c, () => withIdleServer(c, (id) => deployer.servers.revoke(id))));
+  app.post("/api/deploy-servers/:id/key/revoke", (c) => respond(c, () => withIdleServer(c, async (id) => {
+    const view = await deployer.servers.revoke(id);
+    terminals.closeForServer(id, "La clé du serveur a été révoquée.");
+    return view;
+  })));
 
-  app.post("/api/deploy-servers/:id/key/forget", (c) => respond(c, () => withIdleServer(c, (id) => deployer.servers.forget(id))));
+  app.post("/api/deploy-servers/:id/key/forget", (c) => respond(c, () => withIdleServer(c, (id) => {
+    const view = deployer.servers.forget(id);
+    terminals.closeForServer(id, "La clé du serveur a été effacée.");
+    return view;
+  })));
 
   app.get("/api/repos/:owner/:name/deploy", (c) => respond(c, () => deployer.view(repoId(c))));
 
-  app.put("/api/repos/:owner/:name/deploy/server", (c) => withBody(c, SetDeployServerBodySchema, (body) => deployer.setServer(repoId(c), body.serverId)));
+  app.put("/api/repos/:owner/:name/deploy/server", (c) => withBody(c, SetDeployServerBodySchema, (body) => {
+    const repo = store.getRepo(repoId(c));
+    const view = deployer.setServer(repo.id, body.serverId);
+    if (body.serverId !== repo.deployServerId) terminals.closeForRepo(repo.id, "Le dépôt a changé de serveur.");
+    return view;
+  }));
 
   app.put("/api/repos/:owner/:name/deploy/script", (c) => withBody(c, SaveScriptBodySchema, (body) => deployer.saveScript(repoId(c), body.script)));
 
@@ -440,6 +463,39 @@ export function createApp(ctx: ServerContext): Hono {
   app.get("/api/deployments/:id", (c) => respond(c, (): DeploymentResponse => ({ deployment: deployer.deployments.get(c.req.param("id")) })));
 
   app.post("/api/deployments/:id/cancel", (c) => respond(c, async (): Promise<DeploymentResponse> => ({ deployment: await deployer.cancel(c.req.param("id")) })));
+
+  /** Compte de la session, que le contrôle d'accès de l'API a déjà exigée. */
+  const account = async (c: Context): Promise<TerminalAccount> => (await terminalAccount(ctx.auth, c.req.raw.headers))!;
+
+  const terminalResponse = (who: TerminalAccount, id: string): RepoTerminalResponse => {
+    const { deployServerId } = store.getRepo(id);
+    return {
+      blocker: terminals.blocker(who, id),
+      server: deployServerId === null ? null : deployer.servers.get(deployServerId),
+      terminal: terminals.find(who, id),
+      idleMinutes: IDLE_MINUTES,
+    };
+  };
+
+  app.get("/api/repos/:owner/:name/terminal", (c) => respond(c, async () => terminalResponse(await account(c), repoId(c))));
+
+  app.post("/api/repos/:owner/:name/terminal", (c) =>
+    withBody(c, TerminalSizeSchema, async (size) => {
+      const who = await account(c);
+      await terminals.open(who, repoId(c), size);
+      return terminalResponse(who, repoId(c));
+    })
+  );
+
+  app.delete("/api/repos/:owner/:name/terminal", (c) =>
+    respond(c, async () => {
+      const who = await account(c);
+      terminals.close(who, repoId(c));
+      return terminalResponse(who, repoId(c));
+    })
+  );
+
+  app.post("/api/repos/:owner/:name/terminal/ticket", (c) => respond(c, async (): Promise<TerminalTicketResponse> => terminals.issueTicket(await account(c), repoId(c))));
 
   app.get("/api/settings", (c) => respond(c, () => settingsView(readSettings(dataDir, ctx.vaultKey))));
 

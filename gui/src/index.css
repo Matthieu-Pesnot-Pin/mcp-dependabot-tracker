@@ -3023,7 +3023,7 @@ code {
   margin-top: 12px;
 }
 
-.terminal {
+pre.terminal {
   max-height: 320px;
   min-height: 80px;
   overflow: auto;
@@ -3072,6 +3072,26 @@ code {
 .terminal .ansi-bright-magenta-bg { background: #8a4ca6; }
 .terminal .ansi-bright-cyan-bg { background: #2c8590; }
 .terminal .ansi-bright-white-bg { background: #e6e6e6; color: #090b10; }
+
+/* --- Terminal interactif --------------------------------------------------- */
+
+.xterm-frame {
+  height: clamp(320px, calc(100vh - 540px), 720px);
+  margin-top: 24px;
+  padding: 14px 8px 14px 16px;
+  background: #090b10;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+}
+
+.xterm-host {
+  width: 100%;
+  height: 100%;
+}
+
+.terminal-banner {
+  margin-top: 24px;
+}
 
 .terminal-cursor {
   display: inline-block;

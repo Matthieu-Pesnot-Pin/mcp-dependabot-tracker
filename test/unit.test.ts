@@ -1236,8 +1236,8 @@ test("the vault encrypts with VAULT_KEY and refuses another key or an invalid on
 });
 
 test("the key line and the installation command target the dedicated file, and keep SSH Gate's file readable by sshd", () => {
-  assert.equal(keyLine("ssh-ed25519 AAAA c"), "restrict ssh-ed25519 AAAA c");
-  assert.equal(keyLine("ssh-ed25519 AAAA c", "10.0.0.1"), 'restrict,from="10.0.0.1" ssh-ed25519 AAAA c');
+  assert.equal(keyLine("ssh-ed25519 AAAA c"), "restrict,pty ssh-ed25519 AAAA c");
+  assert.equal(keyLine("ssh-ed25519 AAAA c", "10.0.0.1"), 'restrict,pty,from="10.0.0.1" ssh-ed25519 AAAA c');
   const command = installCommand("ssh-ed25519 AAAA c");
   assert.ok(command.includes("AuthorizedKeysFile .ssh/authorized_keys .ssh/authorized_keys.d/ssh-gate .ssh/authorized_keys.d/dependabot-tracker"));
   assert.ok(!command.includes("\n"));

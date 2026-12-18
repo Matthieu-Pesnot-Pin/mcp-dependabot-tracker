@@ -96,6 +96,19 @@ APP_PORT=4700
 TRUSTED_PROXIES=127.0.0.1
 ```
 
+Le terminal des serveurs de déploiement passe par une WebSocket, `/api/terminals/…`, que le reverse proxy doit relayer. Caddy le fait sans réglage, et le site nginx écrit par `setup` contient le bloc nécessaire. Dans un autre site nginx, ajoutez-le au bloc `server` qui porte le https, puis rechargez nginx (`sudo nginx -t && sudo systemctl reload nginx`) :
+
+```nginx
+location /api/terminals/ {
+    proxy_pass http://127.0.0.1:4700;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_read_timeout 300s;
+}
+```
+
 ### Comptes de l'interface
 
 Il n'y a pas d'inscription : les comptes se créent sur la machine du serveur, avec le même environnement que lui (`DATA_DIR`, `APP_URL`, `AUTH_SECRET`, ou le `.env` du package). Le mot de passe est demandé deux fois, sans être affiché ; il fait au moins 12 caractères.
@@ -299,7 +312,7 @@ Dans l'onglet « Déploiement » d'un dépôt, le nom du serveur ouvre la liste 
 **Connexion d'un serveur** — « Ajouter un serveur », dans les Réglages, suit la même procédure que [SSH Gate](https://www.npmjs.com/package/@imenam/mcp-ssh-gate), en trois étapes :
 
 1. **Serveur** — nom, hôte, port et utilisateur. « Générer la clé » enregistre le serveur avec sa propre paire ed25519 (`dependabot-tracker@<serveur>`). La clé privée est chiffrée avec `VAULT_KEY` et n'est jamais affichée.
-2. **Installation** — une commande d'une ligne, à coller dans une session ouverte sur le serveur avec l'utilisateur choisi. Elle écrit la clé dans le fichier dédié `~/.ssh/authorized_keys.d/dependabot-tracker` (ligne `restrict` : ni redirection, ni agent, ni pseudo-terminal), fait lire ce fichier à sshd en plus de `~/.ssh/authorized_keys` (`/etc/ssh/sshd_config.d/10-dependabot-tracker.conf`, avec sudo), et ne recharge sshd que si sa configuration est valide et prend le fichier en compte ; sinon le réglage est retiré. `~/.ssh/authorized_keys` n'est jamais modifié. Le réglage nomme aussi le fichier de SSH Gate : sshd ne retenant que le premier `AuthorizedKeysFile`, un serveur où les deux sont installés garde l'accès de SSH Gate. « Clé publique seule » affiche la clé, pour l'installer autrement.
+2. **Installation** — une commande d'une ligne, à coller dans une session ouverte sur le serveur avec l'utilisateur choisi. Elle écrit la clé dans le fichier dédié `~/.ssh/authorized_keys.d/dependabot-tracker` (ligne `restrict,pty` : ni redirection, ni agent, ni X11 ; le pseudo-terminal sert à l'onglet « Terminal »), fait lire ce fichier à sshd en plus de `~/.ssh/authorized_keys` (`/etc/ssh/sshd_config.d/10-dependabot-tracker.conf`, avec sudo), et ne recharge sshd que si sa configuration est valide et prend le fichier en compte ; sinon le réglage est retiré. `~/.ssh/authorized_keys` n'est jamais modifié. Le réglage nomme aussi le fichier de SSH Gate : sshd ne retenant que le premier `AuthorizedKeysFile`, un serveur où les deux sont installés garde l'accès de SSH Gate. « Clé publique seule » affiche la clé, pour l'installer autrement.
 3. **Test** — le tracker se connecte, enregistre l'empreinte de la clé d'hôte (vérifiée à chaque connexion suivante : une clé d'hôte changée refuse la connexion), puis limite la ligne de sa clé à son adresse vue par le serveur (`from="…"`, lue dans `$SSH_CLIENT`). La nouvelle ligne est vérifiée par une seconde connexion avant d'être gardée ; refusée, la ligne d'origine est remise. Les lignes des autres clés du fichier ne sont pas touchées. Le résultat dit si la clé est bien dans le fichier dédié, limitée à une adresse, et signale une copie restée dans `~/.ssh/authorized_keys`.
 
 Modifier l'hôte ou le port d'un serveur oublie son empreinte et son test.
@@ -327,6 +340,16 @@ npm ci
 ```
 
 Le déploiement se pilote depuis l'interface seulement : les outils de l'agent n'y ont pas accès, hors du workflow automatique ci-dessous.
+
+### Terminal
+
+L'onglet « Terminal » de l'écran d'un dépôt (`#/r/<propriétaire>/<nom>/terminal`) ouvre un shell interactif sur son serveur de déploiement, avec la clé du tracker et dans le dossier personnel de l'utilisateur distant : couleurs, `vim`, `htop`, `sudo` avec mot de passe et Ctrl+C fonctionnent. Rien ne se connecte avant « Ouvrir le terminal ».
+
+- **Accès** — réservé aux comptes à double authentification (`user totp <email>`) ; le serveur doit être testé et avoir une clé. Les agents n'y ont pas accès.
+- **Session** — une par compte et par dépôt, sur une connexion SSH qui lui est propre. Elle survit à la fermeture de la page : au retour, la fin de sa sortie (200 000 caractères) est réaffichée. Elle se termine par « Fermer la session », à la fin du shell, après 10 minutes sans frappe ni sortie, à l'arrêt du tracker, quand le dépôt change de serveur ou est retiré du suivi, et quand la connexion du serveur est modifiée ou sa clé révoquée. Une page ouverte dont la session de l'interface est fermée perd son terminal dans la minute.
+- **Pseudo-terminal** — la ligne de la clé doit porter l'option `pty`. « Tester la connexion », dans les Réglages, l'ajoute à une ligne qui ne l'a pas.
+- **Flux** — une WebSocket, acceptée seulement depuis `APP_URL`, avec la session du compte et un ticket à usage unique valable 30 secondes.
+- **Journal** — l'ouverture et la fermeture sont journalisées (compte, serveur, dépôt, raison), jamais le contenu. Un mot de passe `sudo` tapé dans le terminal transite par le tracker.
 
 ### Workflow automatique
 
@@ -417,6 +440,9 @@ Un point d'entrée, `src/index.ts`, et deux modes :
 | `PUT /api/repos/:propriétaire/:nom/deploy/server`, `PUT …/deploy/script` | Serveur du dépôt (`{ serverId }`, null le détache) ; script (`{ script }`). |
 | `POST /api/repos/:propriétaire/:nom/deployments` | Lance un déploiement (`409` sans serveur testé, sans script, ou pendant un autre déploiement). |
 | `GET /api/deployments/:id`, `POST /api/deployments/:id/cancel` | Déploiement, avec son script et sa sortie ; interruption. |
+| `GET` / `POST` / `DELETE /api/repos/:propriétaire/:nom/terminal` | Terminal du compte sur le dépôt : état et obstacle (`blocker` : `two_factor`, `no_server`, `key_revoked`, `untested`, ou null), ouverture (`cols`, `rows`), fermeture. |
+| `POST /api/repos/:propriétaire/:nom/terminal/ticket` | Ticket à usage unique pour la WebSocket du terminal. |
+| `GET /api/terminals/:id/stream?ticket=…` | WebSocket du terminal : frappes et dimensions vers le shell, sortie et fin de session vers la page. |
 
 L'API des agents, sous `/api/agent/`, exige l'en-tête `Authorization: Bearer <token d'agent>` (`401` sinon) :
 
@@ -451,7 +477,7 @@ cd gui && npm run lint   # oxlint
 | Dossier | Contenu |
 |---|---|
 | `src/index.ts` | Point d'entrée : `serve`, `mcp`, `--claude-setup-mcp`, `--generate-vault-key`. |
-| `src/server/` | Serveur : démarrage, exposition, relecture périodique (`serve.ts`) ; routes de l'interface, de l'API des agents et fichiers de la SPA (`app.ts`). |
+| `src/server/` | Serveur : démarrage, exposition, relecture périodique (`serve.ts`) ; routes de l'interface, de l'API des agents et fichiers de la SPA (`app.ts`) ; WebSocket des terminaux (`terminal-stream.ts`). |
 | `src/mcp.ts` | Mode MCP : `instructions` et serveur stdio des outils. |
 | `src/tools/` | Outils du mode MCP, client de l'API des agents, mise en forme des résultats. |
 | `src/core/` | Stockage, tokens d'agent, client GitHub, commandes `git`, conteneurs Podman (`containers.ts`), gestionnaires de paquets (`managers/` : repérage des projets, audit, corrections automatiques, lecture des lockfiles, outils de Claude ; un fichier par gestionnaire), rapports `npm audit` et lockfiles, opérations, dépôts ; coffre (`vault.ts`), connexion SSH (`ssh.ts`), serveurs de déploiement (`deploy-servers.ts`) et déploiements (`deployments.ts`) ; configuration du serveur (`server-config.ts`) et authentification (`auth.ts`). |

@@ -1,4 +1,5 @@
 import fs from "fs";
+import type { Server as HttpServer } from "http";
 import path from "path";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
@@ -23,9 +24,11 @@ import { SYNC_INTERVAL_MS, staleRepos, syncRepository } from "../core/repos.js";
 import { adoptEnvGitHubToken, deployToken, encryptStoredTokens, githubToken, readSettings, type SettingsChecks } from "../core/settings.js";
 import { readServerConfig, type ServerConfig } from "../core/server-config.js";
 import { Store } from "../core/store.js";
+import { TerminalManager } from "../core/terminals.js";
 import { parseVaultKey } from "../core/vault.js";
 import { APP_VERSION } from "../version.js";
 import { createApp } from "./app.js";
+import { terminalUpgradeHandler } from "./terminal-stream.js";
 
 /** Intervalle de vérification des dépôts à relire. */
 const SYNC_CHECK_MS = 60_000;
@@ -47,10 +50,11 @@ export function loadPackageEnv(): void {
   if (fs.existsSync(envFile)) dotenv.config({ path: envFile, override: true, quiet: true });
 }
 
-/** Met le serveur à l'écoute de `port` sur l'adresse `hostname` ; un port occupé arrête le serveur. */
-function listen(app: Hono, port: number, hostname: string): Promise<void> {
+/** Met le serveur à l'écoute de `port` sur l'adresse `hostname`, `onUpgrade` recevant les WebSockets ; un port occupé arrête le serveur. */
+function listen(app: Hono, port: number, hostname: string, onUpgrade: ReturnType<typeof terminalUpgradeHandler>): Promise<void> {
   return new Promise((resolve, reject) => {
     const server = serveHttp({ fetch: app.fetch, port, hostname }, () => resolve());
+    (server as HttpServer).on("upgrade", onUpgrade);
     server.on("error", (err: any) => {
       reject(err.code === "EADDRINUSE" ? new Error(`Port ${port} is already in use: another server listens on it.`) : err);
     });
@@ -131,6 +135,7 @@ export async function serve(): Promise<void> {
   }
   if (adoption.status === "ignored") logger.warn("GITHUB_TOKEN is ignored: the GitHub token of the tracker is the one of the settings. Remove the variable from the environment.");
   const deployer = new Deployer(store, deployServers, new DeploymentStore(dataDir), github, (message) => logger.error(message), () => deployToken(readSettings(dataDir, vaultKey)));
+  const terminals = new TerminalManager(store, deployServers, (message) => logger.info(message));
   const operations: OperationContext = {
     store,
     githubConfig: github,
@@ -151,6 +156,7 @@ export async function serve(): Promise<void> {
     operations,
     auditAll,
     deployer,
+    terminals,
     settingsChecks,
     staticRoot: path.join(root, "gui", "dist"),
     auth,
@@ -163,7 +169,7 @@ export async function serve(): Promise<void> {
   process.on("SIGINT", () => process.exit(0));
 
   try {
-    await listen(app, config.port, config.listenHost);
+    await listen(app, config.port, config.listenHost, terminalUpgradeHandler({ auth, terminals, appUrl: config.appUrl, logError: (message) => logger.error(message) }));
   } catch (err: any) {
     logger.error(err.message);
     process.exit(1);

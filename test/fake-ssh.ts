@@ -17,7 +17,9 @@ function parseKeyLine(line: string): { options: string; key: string } | null {
  * Faux serveur SSH des tests. Il accepte les clés du fichier dédié
  * `<home>/.ssh/authorized_keys.d/dependabot-tracker`, en respectant leur option
  * `from`, et exécute chaque commande avec bash dans `home`, avec HOME et
- * SSH_CLIENT définis comme sshd le fait. Fermer le canal tue la commande.
+ * SSH_CLIENT définis comme sshd le fait. Fermer le canal tue la commande. Une
+ * clé `restrict` n'obtient un pseudo-terminal qu'avec l'option `pty` ; le shell
+ * interactif est un bash qui lit l'entrée du canal, sans terminal réel.
  */
 export class FakeSshServer {
   readonly home: string;
@@ -44,7 +46,10 @@ export class FakeSshServer {
   /** Seule clé acceptée quand elle est donnée, même si d'autres figurent dans le fichier dédié : un serveur qui refuse une nouvelle clé. */
   acceptOnly: string | null = null;
 
-  private allowed(ip: string, algo: string, data: Buffer): ssh2.ParsedKey | null {
+  /** Dimensions demandées pour les pseudo-terminaux, dans l'ordre. */
+  readonly windows: { cols: number; rows: number }[] = [];
+
+  private allowed(ip: string, algo: string, data: Buffer): { key: ssh2.ParsedKey; pty: boolean } | null {
     if (!fs.existsSync(this.keyFile)) return null;
     for (const raw of fs.readFileSync(this.keyFile, "utf-8").split("\n")) {
       const line = parseKeyLine(raw);
@@ -53,7 +58,10 @@ export class FakeSshServer {
       if (from !== undefined && from !== ip) continue;
       const parsed = ssh2.utils.parseKey(line.key);
       if (parsed instanceof Error) continue;
-      if (parsed.type === algo && Buffer.compare(parsed.getPublicSSH(), data) === 0) return parsed;
+      if (parsed.type === algo && Buffer.compare(parsed.getPublicSSH(), data) === 0) {
+        const options = line.options.split(",");
+        return { key: parsed, pty: !options.includes("restrict") || options.includes("pty") };
+      }
     }
     return null;
   }
@@ -61,19 +69,29 @@ export class FakeSshServer {
   async start(): Promise<void> {
     this.server = new ssh2.Server({ hostKeys: [this.hostKey.private] }, (client, info) => {
       client.on("error", () => undefined);
+      let pty = false;
       client.on("authentication", (ctx) => {
         if (ctx.method !== "publickey") return ctx.reject(["publickey"]);
-        const key = this.allowed(info.ip, ctx.key.algo, ctx.key.data);
-        if (!key) return ctx.reject(["publickey"]);
-        if (ctx.signature && key.verify(ctx.blob!, ctx.signature, ctx.hashAlgo) !== true) return ctx.reject(["publickey"]);
+        const match = this.allowed(info.ip, ctx.key.algo, ctx.key.data);
+        if (!match) return ctx.reject(["publickey"]);
+        if (ctx.signature && match.key.verify(ctx.blob!, ctx.signature, ctx.hashAlgo) !== true) return ctx.reject(["publickey"]);
+        pty = match.pty;
         ctx.accept();
       });
       client.on("ready", () => {
         client.on("session", (acceptSession) => {
           const session = acceptSession();
-          session.on("exec", (accept, _reject, exec) => {
-            const stream = accept();
-            const child = spawn("bash", ["-c", exec.command], {
+          session.on("pty", (accept, reject, size) => {
+            if (!pty) return reject();
+            this.windows.push({ cols: size.cols, rows: size.rows });
+            accept();
+          });
+          session.on("window-change", (accept, _reject, size) => {
+            this.windows.push({ cols: size.cols, rows: size.rows });
+            accept?.();
+          });
+          const run = (stream: ssh2.ServerChannel, args: string[]) => {
+            const child = spawn("bash", args, {
               cwd: this.home,
               env: { ...process.env, HOME: this.home, SSH_CLIENT: `${info.ip} ${info.port} 22` },
               stdio: ["pipe", "pipe", "pipe"],
@@ -94,7 +112,9 @@ export class FakeSshServer {
             stream.on("close", () => {
               if (child.exitCode === null) child.kill("SIGKILL");
             });
-          });
+          };
+          session.on("exec", (accept, _reject, exec) => run(accept(), ["-c", exec.command]));
+          session.on("shell", (accept) => run(accept(), []));
         });
       });
     });

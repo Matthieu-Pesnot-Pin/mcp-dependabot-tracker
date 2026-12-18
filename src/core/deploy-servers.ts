@@ -36,9 +36,9 @@ const ADDRESS = /^[0-9a-f.:]+$/i;
 const USERNAME_PATTERN = /^[a-z_][a-z0-9_.-]*\$?$/i;
 const HOST_PATTERN = /^[a-z0-9.:\-\[\]]+$/i;
 
-/** Ligne du fichier dédié : `restrict` coupe redirections, agent, X11 et pseudo-terminal ; `from` limite la clé à l'adresse du tracker. */
+/** Ligne du fichier dédié : `restrict` coupe redirections, agent et X11 ; `pty` rend le pseudo-terminal, pour les terminaux de l'interface ; `from` limite la clé à l'adresse du tracker. */
 export function keyLine(publicKey: string, allowedFrom: string | null = null): string {
-  return `restrict${allowedFrom ? `,from="${allowedFrom}"` : ""} ${publicKey.trim()}`;
+  return `restrict,pty${allowedFrom ? `,from="${allowedFrom}"` : ""} ${publicKey.trim()}`;
 }
 
 /**

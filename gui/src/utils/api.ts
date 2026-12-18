@@ -3,6 +3,7 @@ import type { AgentTokensResponse, CreatedAgentTokenResponse } from '@shared/sch
 import type { DeployServerBody, DeploymentResponse, DeployServersResponse, DeployServerView, RepoDeployResponse, RotationResponse, TestDeployServerResponse } from '@shared/schemas/deploy.schema'
 import type { AuditScope, Category } from '@shared/schemas/model.schema'
 import type { SaveSettingsBody, SettingsView } from '@shared/schemas/settings.schema'
+import type { RepoTerminalResponse, TerminalTicketResponse } from '@shared/schemas/terminal.schema'
 import { useAuth } from '../store/useAuth'
 
 /** Erreur HTTP de l'API ; `status` distingue un conflit (409) des autres échecs. */
@@ -52,6 +53,14 @@ function categoryPath(id: string): string {
 
 function operationPath(id: string): string {
   return `operations/${encodeURIComponent(id)}`
+}
+
+/** Adresse de la WebSocket d'un terminal, sur l'origine de la page. */
+export function terminalStreamUrl(id: string, ticket: string): string {
+  const url = new URL(`/api/terminals/${encodeURIComponent(id)}/stream`, window.location.origin)
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  url.searchParams.set('ticket', ticket)
+  return url.href
 }
 
 export const api = {
@@ -109,4 +118,8 @@ export const api = {
   startDeployment: (repoId: string) => send<DeploymentResponse>('POST', `${repoPath(repoId)}/deployments`),
   getDeployment: (id: string) => request<DeploymentResponse>(`deployments/${encodeURIComponent(id)}`),
   cancelDeployment: (id: string) => send<DeploymentResponse>('POST', `deployments/${encodeURIComponent(id)}/cancel`),
+  getTerminal: (repoId: string) => request<RepoTerminalResponse>(`${repoPath(repoId)}/terminal`),
+  openTerminal: (repoId: string, size: { cols: number; rows: number }) => send<RepoTerminalResponse>('POST', `${repoPath(repoId)}/terminal`, size),
+  closeTerminal: (repoId: string) => send<RepoTerminalResponse>('DELETE', `${repoPath(repoId)}/terminal`),
+  terminalTicket: (repoId: string) => send<TerminalTicketResponse>('POST', `${repoPath(repoId)}/terminal/ticket`),
 }

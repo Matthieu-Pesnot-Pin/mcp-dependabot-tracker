@@ -88,6 +88,23 @@ export function openExec(client: Client, command: string): Promise<ClientChannel
   });
 }
 
+/** Ouvre un shell interactif avec pseudo-terminal. */
+export function openShell(client: Client, size: { cols: number; rows: number }): Promise<ClientChannel> {
+  return new Promise((resolve, reject) => {
+    client.shell({ term: "xterm-256color", cols: size.cols, rows: size.rows }, (err, channel) => {
+      if (!err) return resolve(channel);
+      const refused = /pseudo-terminal/i.test(err.message);
+      reject(
+        new TrackerError(
+          refused
+            ? "Le serveur refuse le pseudo-terminal à la clé du tracker : testez la connexion dans les Réglages, qui met à jour la ligne de la clé, puis recommencez."
+            : `Ouverture du terminal impossible : ${err.message}`
+        )
+      );
+    });
+  });
+}
+
 /** Exécute un script sh transmis sur l'entrée standard ; renvoie son code de retour et sa sortie fusionnée. */
 export async function execScript(client: Client, script: string): Promise<{ code: number | null; output: string }> {
   const channel = await openExec(client, "sh -s");

@@ -135,6 +135,12 @@ const PATHS = {
       <path d="M21 3v5h-5" />
     </>
   ),
+  terminal: (
+    <>
+      <path d="M12 19h8" />
+      <path d="m4 17 6-6-6-6" />
+    </>
+  ),
   'square-terminal': (
     <>
       <path d="m7 11 2-2-2-2" />

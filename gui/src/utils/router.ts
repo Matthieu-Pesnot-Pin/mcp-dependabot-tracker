@@ -14,6 +14,7 @@ import { useSyncExternalStore } from 'react'
  *   `#/r/<propriétaire>/<nom>/history`  écran du dépôt, son historique ;
  *   `#/r/<propriétaire>/<nom>/deploy`   écran du dépôt, son déploiement ;
  *   `#/r/<propriétaire>/<nom>/deploy/<id>`  écran du dépôt, un déploiement ;
+ *   `#/r/<propriétaire>/<nom>/terminal`  écran du dépôt, son terminal ;
  *   `#/r/<propriétaire>/<nom>/op/<id>`  écran d'une opération.
  */
 export type Route =
@@ -58,6 +59,7 @@ export function parseHash(hash: string): Route {
   if (segments.length === 4 && sub === 'history') return { name: 'repo', repoId, tab: 'history', deploymentId: null }
   if (segments.length === 4 && sub === 'deploy') return { name: 'repo', repoId, tab: 'deploy', deploymentId: null }
   if (segments.length === 5 && sub === 'deploy') return { name: 'repo', repoId, tab: 'deploy', deploymentId: subId }
+  if (segments.length === 4 && sub === 'terminal') return { name: 'repo', repoId, tab: 'terminal', deploymentId: null }
   if (segments.length === 5 && sub === 'op') return { name: 'operation', repoId, operationId: subId }
   return { name: 'not_found', hash }
 }
@@ -73,7 +75,7 @@ function repoHash(repoId: string): string {
 }
 
 /** Onglet de l'écran d'un dépôt. */
-export type RepoTab = 'alerts' | 'history' | 'deploy'
+export type RepoTab = 'alerts' | 'history' | 'deploy' | 'terminal'
 
 /** Onglet de l'accueil : une catégorie, tous les projets (`categoryId` null), un tag, la file d'attente, les PR en attente, les dépôts à déployer, ou les dépôts dépréciés. */
 export type HomeTab = { kind: 'category'; categoryId: string | null } | { kind: 'tag'; tag: string } | { kind: 'queue' } | { kind: 'pulls' } | { kind: 'deploy' } | { kind: 'deprecated' }
@@ -104,6 +106,7 @@ export const hrefs = {
   repo: (repoId: string) => inPage(repoHash(repoId)),
   repoHistory: (repoId: string) => inPage(`${repoHash(repoId)}/history`),
   repoDeploy: (repoId: string) => inPage(`${repoHash(repoId)}/deploy`),
+  repoTerminal: (repoId: string) => inPage(`${repoHash(repoId)}/terminal`),
   deployment: (repoId: string, deploymentId: string) => inPage(`${repoHash(repoId)}/deploy/${encodeURIComponent(deploymentId)}`),
   operation: (repoId: string, operationId: string) => inPage(`${repoHash(repoId)}/op/${encodeURIComponent(operationId)}`),
 }
