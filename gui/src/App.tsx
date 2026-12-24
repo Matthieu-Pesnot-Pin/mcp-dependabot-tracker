@@ -1,9 +1,12 @@
+import type { AuditTarget } from '@shared/schemas/api.schema'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { AuditAllButton } from './components/AuditAllButton'
+import { HomeMenu } from './components/HomeMenu'
 import { Icon } from './components/Icon'
 import { NoticeToast } from './components/NoticeToast'
 import { SyncButton } from './components/SyncButton'
 import { TopBar } from './components/TopBar'
+import { useIsMobile } from './hooks/useIsMobile'
 import { HomeScreen } from './screens/HomeScreen'
 import { LoginScreen } from './screens/LoginScreen'
 import { OperationScreen } from './screens/OperationScreen'
@@ -36,6 +39,7 @@ export default function App() {
 
 function SignedInApp() {
   const route = useRoute()
+  const isMobile = useIsMobile()
   const [adding, setAdding] = useState(false)
   const openAdd = useCallback(() => setAdding(true), [])
   const closeAdd = useCallback(() => setAdding(false), [])
@@ -62,26 +66,32 @@ function SignedInApp() {
     )
   }
 
+  const auditTarget: AuditTarget | null =
+    route.name === 'deploy' || route.name === 'pulls'
+      ? null
+      : route.name === 'queue'
+        ? { kind: 'queue' }
+        : route.name === 'tag'
+          ? { kind: 'tag', tag: route.tag }
+          : route.name === 'home' && route.categoryId !== null
+            ? { kind: 'category', categoryId: route.categoryId }
+            : { kind: 'all' }
+
   const action =
-    onHome ? (
+    onHome && isMobile ? (
+      <>
+        <button type="button" className="bar-button" aria-label="Ajouter un dépôt" onClick={openAdd}>
+          <Icon name="plus" size={22} />
+        </button>
+        <HomeMenu target={auditTarget} />
+      </>
+    ) : onHome ? (
       <>
         <a className="button button-secondary button-icon" href={hrefs.settings()} aria-label="Réglages" title="Réglages">
           <Icon name="settings" />
         </a>
         <SyncButton />
-        {route.name !== 'deploy' && route.name !== 'pulls' && (
-          <AuditAllButton
-            target={
-              route.name === 'queue'
-                ? { kind: 'queue' }
-                : route.name === 'tag'
-                  ? { kind: 'tag', tag: route.tag }
-                  : route.name === 'home' && route.categoryId !== null
-                  ? { kind: 'category', categoryId: route.categoryId }
-                  : { kind: 'all' }
-            }
-          />
-        )}
+        {auditTarget && <AuditAllButton target={auditTarget} />}
         <button type="button" className="button button-primary" onClick={openAdd}>
           <Icon name="plus" />
           Ajouter un dépôt
@@ -91,7 +101,7 @@ function SignedInApp() {
 
   return (
     <div className="app">
-      <TopBar action={action} />
+      {!(isMobile && route.name === 'repo') && <TopBar action={action} compact={isMobile && onHome} />}
       <main className="main">{screen}</main>
       <NoticeToast />
     </div>

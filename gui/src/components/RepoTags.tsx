@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useDismiss } from '../hooks/useDismiss'
-import { showError } from '../store/useNotice'
-import { api } from '../utils/api'
+import { useRepoTags } from '../hooks/useRepoTags'
 import { MAX_TAG_LENGTH, sameTag, type TagCount } from '../utils/tags'
 import { Icon } from './Icon'
 
@@ -10,7 +9,7 @@ import { Icon } from './Icon'
  * décoche chacun, et un nom inconnu se crée par « Créer ». ↑ et ↓ parcourent,
  * Entrée applique l'option en surbrillance ; chaque changement s'enregistre aussitôt.
  */
-function TagMenu({ tags, known, onToggle }: { tags: string[]; known: TagCount[]; onToggle: (name: string) => void }) {
+export function TagMenu({ tags, known, onToggle }: { tags: string[]; known: TagCount[]; onToggle: (name: string) => void }) {
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -111,23 +110,9 @@ function TagMenu({ tags, known, onToggle }: { tags: string[]; known: TagCount[];
  */
 export function RepoTags({ repoId, tags, known, current, onChanged }: { repoId: string; tags: string[]; known: TagCount[]; current: string | null; onChanged: () => void }) {
   const [open, setOpen] = useState(false)
-  const [pending, setPending] = useState<{ base: string; tags: string[] } | null>(null)
   const close = useCallback(() => setOpen(false), [])
   const ref = useDismiss(open, close)
-  const base = JSON.stringify(tags)
-  const saved = pending !== null && pending.base === base ? pending.tags : tags
-
-  async function toggle(name: string) {
-    const next = saved.some((own) => sameTag(own, name)) ? saved.filter((own) => !sameTag(own, name)) : [...saved, name]
-    setPending({ base, tags: next })
-    try {
-      await api.setTags(repoId, next)
-      onChanged()
-    } catch (err) {
-      setPending(null)
-      showError(err)
-    }
-  }
+  const { saved, toggle } = useRepoTags(repoId, tags, onChanged)
 
   return (
     <div className={`repo-tags${open ? ' is-open' : ''}`} ref={ref}>

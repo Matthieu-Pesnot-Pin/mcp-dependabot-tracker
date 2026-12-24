@@ -1,0 +1,56 @@
+import type { AuditAllState, AuditTarget } from '@shared/schemas/api.schema'
+import type { AuditScope } from '@shared/schemas/model.schema'
+import { useEffect, useRef, useState } from 'react'
+import { showError, useNotice } from '../store/useNotice'
+import { api } from '../utils/api'
+import { plural } from '../utils/format'
+import { usePolling } from './usePolling'
+
+/** Relecture de l'état de la série : rapprochée pendant les audits, espacée sinon. */
+const RUNNING_POLL_MS = 1500
+const IDLE_POLL_MS = 5000
+
+/**
+ * Suivi et lancement de l'audit des dépôts : `running` est la série en cours,
+ * null sinon. À la fin d'une série suivie ici, un message dit combien de dépôts
+ * ont été audités, laissés de côté ou en échec.
+ */
+export function useAuditAll(): { running: AuditAllState | null; starting: boolean; start: (scope: AuditScope, target: AuditTarget) => Promise<void> } {
+  const [pollMs, setPollMs] = useState(IDLE_POLL_MS)
+  const status = usePolling('audit-all', api.getAuditAll, pollMs)
+  const [starting, setStarting] = useState(false)
+  const followedRef = useRef<string | null>(null)
+  const state = status.data?.auditAll ?? null
+  const running = state?.running ?? false
+
+  useEffect(() => {
+    setPollMs(running ? RUNNING_POLL_MS : IDLE_POLL_MS)
+    if (!state) return
+    if (state.running) {
+      followedRef.current = state.startedAt
+      return
+    }
+    if (followedRef.current !== state.startedAt) return
+    followedRef.current = null
+    const audited = state.total - state.skipped.length - state.failed.length
+    const parts = [plural(audited, 'dépôt audité', 'dépôts audités')]
+    if (state.skipped.length > 0) parts.push(`${state.skipped.length} laissé${state.skipped.length > 1 ? 's' : ''} de côté (opération en cours)`)
+    if (state.failed.length > 0) parts.push(`${state.failed.length} en échec : ${state.failed.map((failure) => failure.repoId).join(', ')}`)
+    useNotice.getState().show(state.failed.length > 0 ? 'error' : 'info', `Audit terminé : ${parts.join(', ')}.`)
+  }, [state, running])
+
+  async function start(scope: AuditScope, target: AuditTarget) {
+    setStarting(true)
+    try {
+      const { auditAll } = await api.startAuditAll(scope, target)
+      followedRef.current = auditAll?.startedAt ?? null
+      status.reload()
+    } catch (err) {
+      showError(err)
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  return { running: running ? state : null, starting, start }
+}

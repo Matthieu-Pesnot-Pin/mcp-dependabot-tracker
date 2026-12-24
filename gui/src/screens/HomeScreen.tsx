@@ -4,11 +4,15 @@ import type { RepoView } from '@shared/schemas/api.schema'
 import type { Category } from '@shared/schemas/model.schema'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { CategorySidebar } from '../components/CategorySidebar'
+import { HomeTabBar } from '../components/HomeTabBar'
+import { HomeTitle } from '../components/HomeTitle'
 import { Icon } from '../components/Icon'
 import { MergedActions } from '../components/MergedActions'
+import { RepoRowMenu } from '../components/RepoRowMenu'
 import { RepoTags } from '../components/RepoTags'
 import { SeverityPill } from '../components/Pill'
 import { Toggle } from '../components/Toggle'
+import { useIsMobile } from '../hooks/useIsMobile'
 import { usePolling } from '../hooks/usePolling'
 import { showError } from '../store/useNotice'
 import { api } from '../utils/api'
@@ -146,7 +150,7 @@ function SecurityCell({ view }: { view: RepoView }) {
   }
   if (!repo.syncedAt) return <span className="cell-faint">Synchronisation…</span>
   return (
-    <span className="cell-mark cell-faint" title="Aucune alerte Dependabot ouverte.">
+    <span className="cell-mark cell-faint cell-none" title="Aucune alerte Dependabot ouverte.">
       —
     </span>
   )
@@ -266,7 +270,8 @@ function RepoTableHead() {
  * tags, `currentTag` mis en avant, puis les
  * colonnes « Sécurité », « Dernier audit » et « Suivi », puis
  * les boutons et le chevron. Avec `hoverActions`, les boutons n'apparaissent
- * qu'au survol de la ligne, ou en permanence sur un écran tactile.
+ * qu'au survol de la ligne, ou en permanence sur un écran tactile. Sur
+ * téléphone, le menu « … » remplace le lien GitHub, les tags et ces boutons.
  */
 function RepoRow({
   view,
@@ -285,13 +290,14 @@ function RepoRow({
   currentTag: string | null
   onChanged: () => void
 }) {
+  const isMobile = useIsMobile()
   return (
     <div className="row row-linked repo-row">
       <div className="repo-name-cell">
         <a className="repo-name row-link" href={hrefs.repo(view.repo.id)} title={view.repo.id}>
           {view.repo.name}
         </a>
-        {githubServerUrl && (
+        {githubServerUrl && !isMobile && (
           <a
             className="repo-github"
             href={`${githubServerUrl}/${view.repo.id}`}
@@ -303,19 +309,25 @@ function RepoRow({
             <Icon name="external-link" size={14} />
           </a>
         )}
-        <RepoTags repoId={view.repo.id} tags={view.repo.tags} known={knownTags} current={currentTag} onChanged={onChanged} />
+        {!isMobile && <RepoTags repoId={view.repo.id} tags={view.repo.tags} known={knownTags} current={currentTag} onChanged={onChanged} />}
       </div>
-      <div className="repo-cell">
+      <div className="repo-cell repo-security">
         <SecurityCell view={view} />
       </div>
-      <div className="repo-cell">
-        <AuditCell view={view} />
+      <div className="repo-meta">
+        <div className="repo-cell">
+          <AuditCell view={view} />
+        </div>
+        <div className="repo-cell repo-follow">
+          <FollowCell view={view} />
+        </div>
       </div>
-      <div className="repo-cell repo-follow">
-        <FollowCell view={view} />
-      </div>
-      <div className={`repo-actions${hoverActions ? ' repo-actions-hover' : ''}`}>{actions}</div>
-      <Icon name="chevron-right" className="row-chevron" />
+      {!(isMobile && hoverActions) && <div className={`repo-actions${hoverActions ? ' repo-actions-hover' : ''}`}>{actions}</div>}
+      {isMobile ? (
+        <RepoRowMenu view={view} githubServerUrl={githubServerUrl} knownTags={knownTags} withMarks={hoverActions} onChanged={onChanged} />
+      ) : (
+        <Icon name="chevron-right" className="row-chevron" />
+      )}
     </div>
   )
 }
@@ -677,7 +689,7 @@ function DeprecatedList({ views, onChanged }: { views: RepoView[]; onChanged: ()
   return (
     <div className="panel list">
       {views.map((view) => (
-        <div key={view.repo.id} className="row row-linked">
+        <div key={view.repo.id} className="row row-linked deprecated-row">
           <a className="row-title row-link deprecated-title" href={hrefs.repo(view.repo.id)}>
             {view.repo.id}
           </a>
@@ -698,8 +710,11 @@ function DeprecatedList({ views, onChanged }: { views: RepoView[]; onChanged: ()
  * pull request du tracker attend, de la plus ancienne à la plus récente, chacun
  * avec « Mergée » et « Mergée, à déployer » ; « À déployer » liste les dépôts marqués, dans
  * l'ordre de leur marque, chacun avec « Déployé » ; l'onglet « Dépréciés » liste les autres.
+ * Sur téléphone, le titre ouvre les catégories et une barre d'onglets, en bas,
+ * mène aux projets, à la file, aux PR et aux dépôts à déployer.
  */
 export function HomeScreen({ tab, adding, onCloseAdd, onAdd }: { tab: HomeTab; adding: boolean; onCloseAdd: () => void; onAdd: () => void }) {
+  const isMobile = useIsMobile()
   const repos = usePolling('repos', api.listRepos, POLL_MS)
   const config = usePolling('config', api.getConfig, null)
   const categories = repos.data?.categories ?? []
@@ -748,17 +763,22 @@ export function HomeScreen({ tab, adding, onCloseAdd, onAdd }: { tab: HomeTab; a
     else if (!unknownCategory) rememberHomeTab({ kind: 'category', categoryId })
   }, [showingDeprecated, showingQueue, showingPulls, showingDeploy, currentTag, categoryId, unknownCategory])
 
+  const sidebar = repos.data && <CategorySidebar categories={categories} views={tracked} deprecatedCount={deprecated.length} tab={tab} onChanged={repos.reload} />
+  const navigation = isMobile ? sidebar : null
+  const tabBar = isMobile && repos.data && <HomeTabBar views={tracked} tab={tab} />
+
   if (showingDeprecated) {
     return (
       <div className="home">
-        {repos.data && <CategorySidebar categories={categories} views={tracked} deprecatedCount={deprecated.length} tab={tab} onChanged={repos.reload} />}
+        {!isMobile && sidebar}
         <div className="page">
           <div className="home-head">
-            <h1 className="page-title">Dépréciés</h1>
+            <HomeTitle title="Dépréciés" navigation={navigation} />
           </div>
           {repos.error && !repos.data && <p className="banner banner-error">{repos.error}</p>}
           {repos.data && <DeprecatedList views={deprecated} onChanged={repos.reload} />}
         </div>
+        {tabBar}
         {adding && repos.data && <AddRepoModal categories={categories} initialCategory={null} onClose={onCloseAdd} />}
       </div>
     )
@@ -766,21 +786,18 @@ export function HomeScreen({ tab, adding, onCloseAdd, onAdd }: { tab: HomeTab; a
 
   return (
     <div className="home">
-      {repos.data && <CategorySidebar categories={categories} views={tracked} deprecatedCount={deprecated.length} tab={tab} onChanged={repos.reload} />}
+      {!isMobile && sidebar}
       <div className="page page-wide">
         <div className="home-head">
-          {tagName !== null ? (
-            <h1 className="page-title page-title-tag">
-              <Icon name="tag" size={20} />
-              {tagName}
-            </h1>
-          ) : (
-            <h1 className="page-title">{showingQueue ? "File d'attente" : showingPulls ? 'PR en attente' : showingDeploy ? 'À déployer' : category ? category.name : 'Tous mes projets'}</h1>
-          )}
+          <HomeTitle
+            title={tagName ?? (showingQueue ? "File d'attente" : showingPulls ? 'PR en attente' : showingDeploy ? 'À déployer' : category ? category.name : 'Tous mes projets')}
+            isTag={tagName !== null}
+            navigation={navigation}
+          />
           <div className="filters">
             {category && inCategory.length > 0 && <QueueCategoryButton categoryId={category.id} views={inCategory} onDone={repos.reload} />}
             <label className="filter">
-              Vulnérables seulement
+              {isMobile ? 'Vulnérables' : 'Vulnérables seulement'}
               <Toggle checked={onlyVulnerable} onChange={setOnlyVulnerable} label="Vulnérables seulement" />
             </label>
           </div>
@@ -857,6 +874,7 @@ export function HomeScreen({ tab, adding, onCloseAdd, onAdd }: { tab: HomeTab; a
           </div>
         )}
       </div>
+      {tabBar}
       {adding && repos.data && <AddRepoModal categories={categories} initialCategory={category?.id ?? null} onClose={onCloseAdd} />}
     </div>
   )

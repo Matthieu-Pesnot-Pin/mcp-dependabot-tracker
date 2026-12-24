@@ -214,6 +214,13 @@ const PATHS = {
       <circle cx="5" cy="12" r="1" />
     </>
   ),
+  'ellipsis-vertical': (
+    <>
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="12" cy="5" r="1" />
+      <circle cx="12" cy="19" r="1" />
+    </>
+  ),
   'scan-search': (
     <>
       <path d="M3 7V5a2 2 0 0 1 2-2h2" />
